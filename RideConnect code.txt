@@ -1,0 +1,562 @@
+﻿<?php
+session_start();
+
+
+// Simple in-memory data storage (in production, use a database)
+$data_file = 'ride_data.json';
+
+
+// Initialize data structure
+function loadData() {
+    global $data_file;
+    if (file_exists($data_file)) {
+        return json_decode(file_get_contents($data_file), true);
+    }
+    return ['drivers' => [], 'rides' => [], 'bookings' => []];
+}
+
+
+function saveData($data) {
+    global $data_file;
+    file_put_contents($data_file, json_encode($data, JSON_PRETTY_PRINT));
+}
+
+
+$data = loadData();
+
+
+// Handle API requests
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    header('Content-Type: application/json');
+    $input = json_decode(file_get_contents('php://input'), true);
+    $action = $input['action'] ?? '';
+    
+    switch ($action) {
+        case 'add_driver':
+            $driver = [
+                'id' => uniqid('drv_'),
+                'name' => $input['name'],
+                'vehicle' => $input['vehicle'],
+                'location' => $input['location'],
+                'available' => true,
+                'rating' => 5.0,
+                'trips' => 0
+            ];
+            $data['drivers'][] = $driver;
+            saveData($data);
+            echo json_encode(['success' => true, 'driver' => $driver]);
+            exit;
+            
+        case 'request_ride':
+            $ride = [
+                'id' => uniqid('ride_'),
+                'customer' => $input['customer'],
+                'from' => $input['from'],
+                'to' => $input['to'],
+                'status' => 'pending',
+                'timestamp' => date('Y-m-d H:i:s')
+            ];
+            $data['rides'][] = $ride;
+            saveData($data);
+            echo json_encode(['success' => true, 'ride' => $ride]);
+            exit;
+            
+        case 'accept_ride':
+            $rideId = $input['ride_id'];
+            $driverId = $input['driver_id'];
+            
+            foreach ($data['rides'] as &$ride) {
+                if ($ride['id'] === $rideId) {
+                    $ride['status'] = 'accepted';
+                    $ride['driver_id'] = $driverId;
+                    
+                    foreach ($data['drivers'] as &$driver) {
+                        if ($driver['id'] === $driverId) {
+                            $driver['available'] = false;
+                            $driver['trips']++;
+                            break;
+                        }
+                    }
+                    break;
+                }
+            }
+            saveData($data);
+            echo json_encode(['success' => true]);
+            exit;
+            
+        case 'complete_ride':
+            $rideId = $input['ride_id'];
+            foreach ($data['rides'] as &$ride) {
+                if ($ride['id'] === $rideId) {
+                    $ride['status'] = 'completed';
+                    if (isset($ride['driver_id'])) {
+                        foreach ($data['drivers'] as &$driver) {
+                            if ($driver['id'] === $ride['driver_id']) {
+                                $driver['available'] = true;
+                                break;
+                            }
+                        }
+                    }
+                    break;
+                }
+            }
+            saveData($data);
+            echo json_encode(['success' => true]);
+            exit;
+            
+        case 'get_data':
+            echo json_encode($data);
+            exit;
+    }
+}
+?>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>RideConnect - Connect Drivers & Customers</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            padding: 20px;
+        }
+        
+        .container {
+            max-width: 1400px;
+            margin: 0 auto;
+        }
+        
+        header {
+            text-align: center;
+            color: white;
+            margin-bottom: 40px;
+        }
+        
+        h1 {
+            font-size: 3em;
+            margin-bottom: 10px;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.2);
+        }
+        
+        .subtitle {
+            font-size: 1.2em;
+            opacity: 0.9;
+        }
+        
+        .grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(400px, 1fr));
+            gap: 30px;
+            margin-bottom: 30px;
+        }
+        
+        .card {
+            background: white;
+            border-radius: 20px;
+            padding: 30px;
+            box-shadow: 0 10px 40px rgba(0,0,0,0.15);
+            transition: transform 0.3s ease;
+        }
+        
+        .card:hover {
+            transform: translateY(-5px);
+        }
+        
+        .card h2 {
+            color: #667eea;
+            margin-bottom: 20px;
+            font-size: 1.8em;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+        
+        .icon {
+            font-size: 1.3em;
+        }
+        
+        .form-group {
+            margin-bottom: 15px;
+        }
+        
+        label {
+            display: block;
+            margin-bottom: 5px;
+            color: #555;
+            font-weight: 600;
+        }
+        
+        input, select {
+            width: 100%;
+            padding: 12px;
+            border: 2px solid #e0e0e0;
+            border-radius: 10px;
+            font-size: 1em;
+            transition: border-color 0.3s;
+        }
+        
+        input:focus, select:focus {
+            outline: none;
+            border-color: #667eea;
+        }
+        
+        button {
+            width: 100%;
+            padding: 15px;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            border: none;
+            border-radius: 10px;
+            font-size: 1.1em;
+            font-weight: 600;
+            cursor: pointer;
+            transition: transform 0.2s, box-shadow 0.2s;
+        }
+        
+        button:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 5px 20px rgba(102, 126, 234, 0.4);
+        }
+        
+        button:active {
+            transform: translateY(0);
+        }
+        
+        .list {
+            margin-top: 20px;
+        }
+        
+        .list-item {
+            background: #f8f9fa;
+            padding: 15px;
+            border-radius: 10px;
+            margin-bottom: 10px;
+            border-left: 4px solid #667eea;
+        }
+        
+        .list-item h4 {
+            color: #333;
+            margin-bottom: 5px;
+        }
+        
+        .list-item p {
+            color: #666;
+            font-size: 0.9em;
+            margin: 3px 0;
+        }
+        
+        .badge {
+            display: inline-block;
+            padding: 5px 12px;
+            border-radius: 20px;
+            font-size: 0.85em;
+            font-weight: 600;
+            margin-top: 5px;
+        }
+        
+        .badge.available {
+            background: #d4edda;
+            color: #155724;
+        }
+        
+        .badge.busy {
+            background: #fff3cd;
+            color: #856404;
+        }
+        
+        .badge.pending {
+            background: #cce5ff;
+            color: #004085;
+        }
+        
+        .badge.accepted {
+            background: #d1ecf1;
+            color: #0c5460;
+        }
+        
+        .badge.completed {
+            background: #d4edda;
+            color: #155724;
+        }
+        
+        .action-btn {
+            padding: 8px 15px;
+            margin-top: 10px;
+            margin-right: 5px;
+            width: auto;
+            font-size: 0.9em;
+        }
+        
+        .stats {
+            display: flex;
+            justify-content: space-around;
+            margin-top: 20px;
+            padding: 20px;
+            background: #f8f9fa;
+            border-radius: 10px;
+        }
+        
+        .stat {
+            text-align: center;
+        }
+        
+        .stat-number {
+            font-size: 2em;
+            font-weight: bold;
+            color: #667eea;
+        }
+        
+        .stat-label {
+            color: #666;
+            margin-top: 5px;
+        }
+        
+        @media (max-width: 768px) {
+            .grid {
+                grid-template-columns: 1fr;
+            }
+            
+            h1 {
+                font-size: 2em;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>🚗 RideConnect</h1>
+            <p class="subtitle">Connecting Drivers with Customers in Real-Time</p>
+        </header>
+        
+        <div class="grid">
+            <!-- Driver Registration -->
+            <div class="card">
+                <h2><span class="icon">👨‍✈️</span> Register as Driver</h2>
+                <form id="driverForm">
+                    <div class="form-group">
+                        <label>Driver Name</label>
+                        <input type="text" id="driverName" required placeholder="John Doe">
+                    </div>
+                    <div class="form-group">
+                        <label>Vehicle</label>
+                        <input type="text" id="vehicle" required placeholder="Toyota Camry - ABC 123">
+                    </div>
+                    <div class="form-group">
+                        <label>Current Location</label>
+                        <select id="driverLocation" required>
+                            <option value="">Select location</option>
+                            <option value="Downtown">Downtown</option>
+                            <option value="Airport">Airport</option>
+                            <option value="Suburbs">Suburbs</option>
+                            <option value="Mall Area">Mall Area</option>
+                            <option value="Business District">Business District</option>
+                        </select>
+                    </div>
+                    <button type="submit">Register Driver</button>
+                </form>
+                
+                <div id="driversList" class="list"></div>
+            </div>
+            
+            <!-- Customer Ride Request -->
+            <div class="card">
+                <h2><span class="icon">🙋</span> Request a Ride</h2>
+                <form id="rideForm">
+                    <div class="form-group">
+                        <label>Your Name</label>
+                        <input type="text" id="customerName" required placeholder="Jane Smith">
+                    </div>
+                    <div class="form-group">
+                        <label>Pickup Location</label>
+                        <select id="pickupLocation" required>
+                            <option value="">Select pickup</option>
+                            <option value="Downtown">Downtown</option>
+                            <option value="Airport">Airport</option>
+                            <option value="Suburbs">Suburbs</option>
+                            <option value="Mall Area">Mall Area</option>
+                            <option value="Business District">Business District</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label>Drop-off Location</label>
+                        <select id="dropoffLocation" required>
+                            <option value="">Select drop-off</option>
+                            <option value="Downtown">Downtown</option>
+                            <option value="Airport">Airport</option>
+                            <option value="Suburbs">Suburbs</option>
+                            <option value="Mall Area">Mall Area</option>
+                            <option value="Business District">Business District</option>
+                        </select>
+                    </div>
+                    <button type="submit">Request Ride</button>
+                </form>
+                
+                <div id="ridesList" class="list"></div>
+            </div>
+        </div>
+        
+        <!-- Statistics Dashboard -->
+        <div class="card">
+            <h2><span class="icon">📊</span> Dashboard</h2>
+            <div class="stats">
+                <div class="stat">
+                    <div class="stat-number" id="totalDrivers">0</div>
+                    <div class="stat-label">Total Drivers</div>
+                </div>
+                <div class="stat">
+                    <div class="stat-number" id="availableDrivers">0</div>
+                    <div class="stat-label">Available</div>
+                </div>
+                <div class="stat">
+                    <div class="stat-number" id="pendingRides">0</div>
+                    <div class="stat-label">Pending Rides</div>
+                </div>
+                <div class="stat">
+                    <div class="stat-number" id="completedRides">0</div>
+                    <div class="stat-label">Completed</div>
+                </div>
+            </div>
+        </div>
+    </div>
+    
+    <script>
+        async function apiCall(action, data = {}) {
+            const response = await fetch('', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({action, ...data})
+            });
+            return response.json();
+        }
+        
+        async function loadData() {
+            const data = await apiCall('get_data');
+            displayDrivers(data.drivers);
+            displayRides(data.rides, data.drivers);
+            updateStats(data);
+        }
+        
+        function displayDrivers(drivers) {
+            const list = document.getElementById('driversList');
+            list.innerHTML = '<h3 style="margin-top: 20px; color: #333;">Active Drivers</h3>';
+            
+            drivers.forEach(driver => {
+                const item = document.createElement('div');
+                item.className = 'list-item';
+                item.innerHTML = `
+                    <h4>${driver.name}</h4>
+                    <p>🚗 ${driver.vehicle}</p>
+                    <p>📍 ${driver.location}</p>
+                    <p>⭐ ${driver.rating} | ${driver.trips} trips</p>
+                    <span class="badge ${driver.available ? 'available' : 'busy'}">
+                        ${driver.available ? 'Available' : 'On Trip'}
+                    </span>
+                `;
+                list.appendChild(item);
+            });
+        }
+        
+        function displayRides(rides, drivers) {
+            const list = document.getElementById('ridesList');
+            list.innerHTML = '<h3 style="margin-top: 20px; color: #333;">Recent Rides</h3>';
+            
+            rides.slice().reverse().forEach(ride => {
+                const item = document.createElement('div');
+                item.className = 'list-item';
+                
+                let driverInfo = '';
+                if (ride.driver_id) {
+                    const driver = drivers.find(d => d.id === ride.driver_id);
+                    if (driver) driverInfo = `<p>🚗 Driver: ${driver.name}</p>`;
+                }
+                
+                item.innerHTML = `
+                    <h4>${ride.customer}</h4>
+                    <p>📍 From: ${ride.from} → To: ${ride.to}</p>
+                    ${driverInfo}
+                    <span class="badge ${ride.status}">${ride.status.toUpperCase()}</span>
+                `;
+                
+                if (ride.status === 'pending') {
+                    const availableDrivers = drivers.filter(d => d.available);
+                    availableDrivers.forEach(driver => {
+                        const btn = document.createElement('button');
+                        btn.className = 'action-btn';
+                        btn.textContent = `Assign to ${driver.name}`;
+                        btn.onclick = () => acceptRide(ride.id, driver.id);
+                        item.appendChild(btn);
+                    });
+                }
+                
+                if (ride.status === 'accepted') {
+                    const btn = document.createElement('button');
+                    btn.className = 'action-btn';
+                    btn.textContent = 'Complete Ride';
+                    btn.onclick = () => completeRide(ride.id);
+                    item.appendChild(btn);
+                }
+                
+                list.appendChild(item);
+            });
+        }
+        
+        function updateStats(data) {
+            document.getElementById('totalDrivers').textContent = data.drivers.length;
+            document.getElementById('availableDrivers').textContent = 
+                data.drivers.filter(d => d.available).length;
+            document.getElementById('pendingRides').textContent = 
+                data.rides.filter(r => r.status === 'pending').length;
+            document.getElementById('completedRides').textContent = 
+                data.rides.filter(r => r.status === 'completed').length;
+        }
+        
+        document.getElementById('driverForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            await apiCall('add_driver', {
+                name: document.getElementById('driverName').value,
+                vehicle: document.getElementById('vehicle').value,
+                location: document.getElementById('driverLocation').value
+            });
+            e.target.reset();
+            loadData();
+        });
+        
+        document.getElementById('rideForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            await apiCall('request_ride', {
+                customer: document.getElementById('customerName').value,
+                from: document.getElementById('pickupLocation').value,
+                to: document.getElementById('dropoffLocation').value
+            });
+            e.target.reset();
+            loadData();
+        });
+        
+        async function acceptRide(rideId, driverId) {
+            await apiCall('accept_ride', {ride_id: rideId, driver_id: driverId});
+            loadData();
+        }
+        
+        async function completeRide(rideId) {
+            await apiCall('complete_ride', {ride_id: rideId});
+            loadData();
+        }
+        
+        // Auto-refresh every 5 seconds
+        setInterval(loadData, 5000);
+        
+        // Initial load
+        loadData();
+    </script>
+</body>
+</html>
